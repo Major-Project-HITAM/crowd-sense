@@ -48,7 +48,10 @@ app.include_router(journey_router)
 
 from app.ops import ops_router
 
-app.include_router(ops_router)
+from fastapi import Depends
+from app.operator_access import authorize, router as access_router
+app.include_router(access_router)
+app.include_router(ops_router, dependencies=[Depends(authorize)])
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 BUS_CAPACITY = 60
@@ -496,12 +499,7 @@ def get_forward_route_stops(
     return [dict(r) for r in rows]
 
 
-class FeedbackPayload(BaseModel):
-    route_id: str
-    stop_id: Optional[str] = None
-    crowd_level: str
-    day_of_week: Optional[int] = None
-    hour: Optional[int] = None
+from app.feedback import FeedbackPayload, save_report
 
 
 class LiveGpsPayload(BaseModel):
@@ -601,25 +599,7 @@ def search_stops(q: str = Query(..., min_length=2)):
 
 @app.post("/api/feedback")
 def submit_crowd_feedback(payload: FeedbackPayload):
-    d, h = get_day_and_hour(payload.day_of_week, payload.hour)
-    lvl = payload.crowd_level.strip().capitalize()
-    pax_map = {"Low": 15, "Moderate": 34, "High": 52}
-    if lvl not in pax_map:
-        raise HTTPException(status_code=400, detail="crowd_level must be Low, Moderate, or High")
-
-    conn = get_db()
-    ensure_feedback_table(conn)
-    conn.execute(
-        """
-        INSERT INTO crowd_feedback (route_id, stop_id, crowd_level, reported_passengers, day_of_week, hour, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (str(payload.route_id), payload.stop_id, lvl, pax_map[lvl], d, h, time.time()),
-    )
-    conn.commit()
-    total = conn.execute("SELECT COUNT(*) FROM crowd_feedback").fetchone()[0]
-    conn.close()
-    return {"status": "ok", "total_reports": total}
+    return save_report(payload, get_db, get_day_and_hour)
 
 
 @app.post("/api/telemetry/live")
@@ -651,7 +631,7 @@ def ingest_live_bus_gps(payload: LiveGpsPayload):
     return {"status": "ok", "updated_at": now_ts}
 
 
-@app.post("/api/telemetry/gtfs-rt")
+@app.post("/api/telemetry/gtfs-rt", dependencies=[Depends(authorize)])
 async def ingest_gtfs_realtime(request: Request):
     content_type = (request.headers.get("content-type") or "").lower()
     raw_body = await request.body()
@@ -721,7 +701,7 @@ async def ingest_gtfs_realtime(request: Request):
     return {"status": "ok", "ingested_vehicles": len(entities), "updated_at": now_ts}
 
 
-@app.post("/api/telemetry/gtfs-rt/sync")
+@app.post("/api/telemetry/gtfs-rt/sync", dependencies=[Depends(authorize)])
 def sync_gtfs_realtime_feed():
     gtfs_rt_url = os.getenv("GTFS_RT_URL", "").strip()
     conn = get_db()
@@ -1242,7 +1222,7 @@ def get_route_forecast(
     }
 
 
-@app.get("/api/analytics/busiest-stops")
+@app.get("/api/analytics/busiest-stops", dependencies=[Depends(authorize)])
 def get_busiest_stops(
     day_of_week: Optional[int] = Query(None, ge=0, le=6),
     hour: Optional[int] = Query(None, ge=0, le=23),
@@ -1293,7 +1273,7 @@ def get_busiest_stops(
     return {"day_of_week": d, "hour": h, "busiest_stops": ranked}
 
 
-@app.get("/api/analytics/hourly-demand")
+@app.get("/api/analytics/hourly-demand", dependencies=[Depends(authorize)])
 def get_hourly_demand(day_of_week: Optional[int] = Query(None, ge=0, le=6)):
     d, _ = get_day_and_hour(day_of_week, 12)
     conn = get_db()
@@ -1326,7 +1306,7 @@ def get_hourly_demand(day_of_week: Optional[int] = Query(None, ge=0, le=6)):
     return {"day_of_week": d, "hourly_demand": curve}
 
 
-@app.get("/api/analytics/heatmap")
+@app.get("/api/analytics/heatmap", dependencies=[Depends(authorize)])
 def get_city_heatmap(
     day_of_week: Optional[int] = Query(None, ge=0, le=6),
     hour: Optional[int] = Query(None, ge=0, le=23),

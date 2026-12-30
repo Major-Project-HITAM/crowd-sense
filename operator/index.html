@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0"
+    />
+
+    <title>Crowd Sense | Operator Dashboard</title>
+
+    <!-- Leaflet Map -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Google Fonts -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+
+    <script>
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              background: "#F3F2F8",
+              surface: "#FFFFFF",
+              primary: "#5B21B6",
+              "on-primary": "#FFFFFF",
+              "on-background": "#0F172A",
+              "on-surface": "#0F172A",
+              "on-surface-variant": "#475569",
+              outline: "#CBD5E1",
+              success: "#059669",
+              warning: "#D97706",
+              danger: "#DC2626",
+            },
+
+            fontFamily: {
+              headline: ["Plus Jakarta Sans", "sans-serif"],
+              body: ["Inter", "sans-serif"],
+              mono: ["JetBrains Mono", "monospace"],
+            },
+          },
+        },
+      };
+    </script>
+
+    <style>
+      :root {
+        color-scheme: light;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: #f3f2f8;
+        color: #0f172a;
+        font-family: "Inter", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      h1,
+      h2,
+      h3,
+      h4 {
+        font-family: "Plus Jakarta Sans", sans-serif;
+      }
+
+      /* Operator Login */
+
+      form {
+        color: #0f172a;
+      }
+
+      form h1 {
+        color: #0f172a;
+        font-weight: 800;
+      }
+
+      form label {
+        color: #334155;
+        font-weight: 600;
+      }
+
+      form input {
+        background-color: #ffffff;
+        color: #0f172a;
+        border: 1.5px solid #cbd5e1;
+        caret-color: #5b21b6;
+        font-size: 15px;
+        transition: all 0.2s ease;
+      }
+
+      form input::placeholder {
+        color: #64748b;
+      }
+
+      form input:focus {
+        outline: none;
+        border-color: #5b21b6;
+        box-shadow: 0 0 0 4px rgba(91, 33, 182, 0.12);
+      }
+
+      form input:-webkit-autofill {
+        -webkit-text-fill-color: #0f172a;
+        -webkit-box-shadow: 0 0 0 1000px white inset;
+      }
+
+      form button {
+        background-color: #5b21b6;
+        color: #ffffff;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+
+      form button:hover {
+        background-color: #4c1d95;
+      }
+
+      form button:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+      }
+
+      /* Dashboard dropdowns */
+
+      select option {
+        background-color: #ffffff;
+        color: #0f172a;
+      }
+
+      /* Map popups */
+
+      .leaflet-popup-content {
+        color: #0f172a;
+        font-family: "Inter", sans-serif;
+      }
+
+      /* Scrollbar */
+
+      ::-webkit-scrollbar {
+        width: 7px;
+        height: 7px;
+      }
+
+      ::-webkit-scrollbar-track {
+        background: #f3f2f8;
+      }
+
+      ::-webkit-scrollbar-thumb {
+        background: #c4b5fd;
+        border-radius: 20px;
+      }
+
+      ::-webkit-scrollbar-thumb:hover {
+        background: #8b5cf6;
+      }
+    </style>
+  </head>
+
+  <body class="bg-background text-on-surface font-body antialiased">
+    <div id="root"></div>
+
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

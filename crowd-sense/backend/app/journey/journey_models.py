@@ -1,6 +1,7 @@
 from enum import Enum
-from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Literal, Optional
+from pydantic import BaseModel, Field, StringConstraints
+from .insight_models import InsightQuestion
 
 
 class DataFreshness(str, Enum):
@@ -24,8 +25,12 @@ class JourneyPreferences(BaseModel):
     min_safety_buffer_mins: int = Field(default=2, ge=0, le=15)
 
 
+StandId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+
+
 class JourneyPlanRequest(BaseModel):
     source_stop_id: str = Field(..., min_length=1)
+    source_stop_ids: list[StandId] | None = Field(default=None, min_length=1, max_length=64)
     destination_stop_id: str = Field(..., min_length=1)
     departure_time: str = Field(default="now")  # "now" or "HH:MM"
     day_of_week: Optional[int] = Field(default=None, ge=0, le=6)
@@ -42,6 +47,13 @@ class StopPoint(BaseModel):
     crowd_level: CrowdCategory = CrowdCategory.UNKNOWN
     predicted_passengers: Optional[int] = None
     occupancy_pct: Optional[int] = None
+
+
+class ShapeSection(BaseModel):
+    """Inclusive, zero-based stop indexes within this leg, in travel order."""
+    start_index: int = Field(ge=0)
+    end_index: int = Field(gt=0)
+    polyline: list[tuple[float, float]] = Field(min_length=3)
 
 
 class BusLeg(BaseModel):
@@ -80,6 +92,9 @@ class BusLeg(BaseModel):
     high_crowd_warning: Optional[str] = None
     live_vehicles_count: int = 0
     polyline_stops: list[StopPoint] = Field(default_factory=list)
+    polyline: list[tuple[float, float]] = Field(default_factory=list)
+    shape_sections: list[ShapeSection] = Field(default_factory=list)
+    geometry_source: Literal["gtfs_shape", "stops"] = "stops"
 
 
 class InterchangeDetail(BaseModel):
@@ -193,3 +208,5 @@ class JourneyPlanResponse(BaseModel):
     comparison_summary: list[ComparisonTile]
     options: list[JourneyOption]
     later_buses: list[LaterBusInfo] = Field(default_factory=list)
+    insight_context_id: Optional[str] = None
+    insight_questions: list[InsightQuestion] = Field(default_factory=list)

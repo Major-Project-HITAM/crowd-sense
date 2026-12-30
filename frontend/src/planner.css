@@ -1,0 +1,183 @@
+.cs-planner { --ink: #5b21b6; --line: #e5e3ed; --muted: #525e73; }
+.cs-planner > *, .cs-planner section, .cs-stops > div, .cs-controls label,
+.cs-results, .cs-choices, .cs-details > div > div { min-width: 0; }
+.cs-planner :is(input, select, button):focus-visible,
+.cs-head button:focus-visible {
+  outline: 3px solid #9966ef;
+  outline-offset: 2px;
+}
+.cs-planner form :is(input,select,button):focus-visible,
+.cs-head button:focus-visible { outline-color: #f4ca66; }
+.cs-planner :is(.cs-details, .cs-results) {
+  scroll-margin-block-start: 4.75rem;
+  overflow-wrap: anywhere;
+}
+.cs-planner :is(.cs-details, .cs-results):focus { outline: none; }
+.cs-stops, .cs-controls {
+  display: grid;
+  gap: .55rem;
+  align-items: end;
+}
+.cs-stops { grid-template-columns: minmax(0,1fr) 2.5rem minmax(0,1fr); }
+.cs-controls { grid-template-columns: 1fr 1.2fr 1fr; }
+.cs-stops > button { align-self: end; width: 2.5rem; height: 2.5rem; }
+.cs-stops label, .cs-controls label > span {
+  display: block;
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0 0 .35rem .15rem;
+  color: #f1e9ff;
+}
+.cs-stops input, .cs-controls select {
+  width: 100%;
+  min-width: 0;
+  height: 2.5rem;
+  line-height: 1.2;
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+}
+.cs-controls select {
+  background-color: #7543c3;
+  border: 1px solid #ad8add;
+  padding: .5rem 1.55rem .5rem .6rem;
+  background-position: right .35rem center;
+  background-size: 1rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  appearance: none;
+  background-repeat: no-repeat;
+}
+.cs-controls select option { color: #182234; background: white; }
+.cs-planner form button[type=submit] { min-height: 2.65rem; font-size: .875rem; }
+.cs-sort { flex-wrap: wrap; }
+.cs-sort select { max-width: 100%; padding-right: 2rem; min-height: 2.3rem; }
+.cs-bays button {
+  max-width: 100%;
+  min-height: 2rem;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  font-size: .75rem;
+}
+.cs-choices { scrollbar-gutter: stable; }
+.cs-option {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .6rem;
+  padding: .9rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  color: #202839;
+  font-size: .8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 5rem;
+}
+.cs-option:hover { border-color: #ac8adf; }
+.cs-option[data-selected="true"] {
+  border-color: var(--ink);
+  box-shadow: inset 3px 0 0 var(--ink);
+  background: #faf8ff;
+}
+.cs-option:focus-within { box-shadow: inset 0 0 0 2px var(--ink); }
+.cs-topline, .cs-times, .cs-footer, .cs-crowd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .55rem;
+}
+.cs-topline strong { margin-left: auto; font-size: .9375rem; color: var(--ink); }
+.cs-option .cs-open {
+  position: static;
+  max-width: 100%;
+  background: var(--ink);
+  color: white;
+  border-radius: .5rem;
+  font-size: .8125rem;
+  padding: .2rem .6rem;
+  font-weight: 700;
+}
+/* Stretch the native button across the card, keeping its focus target and label. */
+.cs-open::after {
+  content: "";
+  cursor: pointer;
+  position: absolute;
+  inset: 0;
+  border-radius: 1rem;
+}
+.cs-hint { font-size: .7rem; color: #4c1d95; font-weight: 700; }
+.cs-hint + .cs-hint { border-left: 1px solid #c7b5de; padding-left: .5rem; }
+.cs-board b { font-weight: 600; }
+.cs-times, .cs-footer { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.cs-times > span { display: inline-flex; align-items: center; gap: .25rem; }
+.cs-times > span + span { border-left: 1px solid #d3d5df; padding-left: .55rem; }
+.cs-crowd > div { flex: 1 1 14rem; min-width: 0; }
+.cs-footer { padding-top: .5rem; border-top: 1px solid var(--line); }
+.cs-footer > b { color: #25314a; }
+.cs-footer > span:not(.cs-map-link) { font-size: .6875rem; }
+.cs-map-link { margin-left: auto; color: var(--ink); font-weight: 700; }
+.cs-details .cs-back { display: none; }
+.cs-leg { overflow-wrap: anywhere; }
+@media (max-width: 1023px) {
+  .cs-planner .cs-choices { max-height: clamp(20rem, 62dvh, 36rem); padding-right: 0; scrollbar-gutter: auto; }
+  .cs-details .cs-back {
+    display: inline-flex;
+    gap: .35rem;
+    align-items: center;
+    align-self: start;
+    color: var(--ink);
+    font-size: .8125rem;
+    font-weight: 700;
+    min-height: 2.65rem;
+  }
+  .cs-planner .cs-map { height: clamp(15rem, 44dvh, 24rem); }
+  .cs-planner .cs-bays button, .cs-planner .cs-sort select { min-height: 2.5rem; }
+  .cs-head > div > div:last-child { flex-shrink: 0; }
+  .cs-planner .cs-details button { min-height: 2.6rem; }
+  .cs-planner .cs-details > div > div { flex-wrap: wrap; }
+  .cs-stops input, .cs-controls select { min-height: 2.75rem; }
+}
+@media (max-width: 560px), (min-width: 1024px) and (max-width: 1180px) {
+  .cs-stops { grid-template-columns: minmax(0, 1fr) 2.75rem; gap: .6rem; }
+  .cs-stops > div:first-child, .cs-stops > div:last-child { grid-column: 1; }
+  .cs-stops > button {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    justify-self: end;
+    align-self: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    transform: rotate(90deg);
+  }
+  .cs-stops > div > div { width: 100%; }
+  .cs-stops > div > div button { min-height: 2.75rem; }
+  .cs-stops input { font-size: 1rem; }
+}
+@media (max-width: 480px) {
+  .cs-head > div { padding: 0 .75rem; gap: .25rem; }
+  .cs-head > div > div:first-child > div:first-child { display: none; }
+  .cs-head > div > div:last-child, .cs-head > div > div:last-child > div { gap: .2rem; }
+  .cs-head > div > div:last-child > div { padding: .125rem .2rem; }
+  .cs-head button[aria-expanded] { padding: .25rem .35rem; min-height: 2.5rem; white-space: nowrap; }
+  .cs-head button[aria-label="Sync GTFS-RT"] { width: 2rem; }
+  .cs-head > div > div:first-child { font-size: .75rem; }
+  .cs-planner { padding-inline: .7rem; }
+  .cs-planner form, .cs-planner .cs-results, .cs-planner .cs-details { padding: .8rem; }
+  .cs-controls { grid-template-columns: 1fr 1fr; }
+  .cs-controls label:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
+  .cs-controls label:last-child { grid-area: 1 / 2; }
+  .cs-planner .cs-leg { flex-direction: column; align-items: flex-start; gap: .5rem; }
+  .cs-leg > div:last-child { display: flex; flex-wrap: wrap; text-align: left; gap: .35rem .75rem; }
+  .cs-option { padding: .8rem; }
+  .cs-topline strong { font-size: .875rem; }
+  .cs-crowd > div { flex-basis: 100%; }
+  .cs-planner .cs-details > div { flex-wrap: wrap; }
+}
+@media (max-width: 350px) {
+  .cs-head > div > div:first-child > div:last-child > div:last-child { max-width: 7rem; line-height: 1.25; }
+  .cs-head > div > div:first-child > div:last-child > div:first-child { font-size: .8rem; }
+  .cs-head button[aria-expanded] { padding-inline: .2rem; }
+  .cs-sort select { width: 100%; }
+}

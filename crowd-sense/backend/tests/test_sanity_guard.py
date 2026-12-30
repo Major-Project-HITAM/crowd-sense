@@ -113,7 +113,12 @@ def test_sanity_guard_fixes_and_quarantines(tmp_path, monkeypatch):
 def test_ops_status_endpoint(tmp_path, monkeypatch):
     monkeypatch.setenv("CROWD_SENSE_RUNTIME_DIR", str(tmp_path))
     client = TestClient(app)
-    resp = client.get("/api/ops/status")
+    from app import operator_access
+    key = tmp_path / "operator.key"
+    key.write_text("test-secret", encoding="ascii")
+    monkeypatch.setattr(operator_access, "KEY_PATH", key)
+    assert client.get("/api/ops/status").status_code == 401
+    resp = client.get("/api/ops/status", headers={"Authorization": "Bearer test-secret"})
     assert resp.status_code == 200
     body = resp.json()
     assert "storage" in body and "anomalies" in body and "last_run" in body

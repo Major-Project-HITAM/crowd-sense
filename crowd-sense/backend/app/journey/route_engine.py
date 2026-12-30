@@ -1,6 +1,9 @@
 import re
 import sqlite3
+from collections import Counter
 from typing import Optional
+
+from .eta_calculator import RouteTimetables
 from .transfer_validator import haversine_meters
 
 # Common Hyderabad transit hub & locality aliases
@@ -229,6 +232,111 @@ def _is_too_close_to_endpoints(
     return False
 
 
+def _backtracking_windows(segment):
+    """Look for two consecutive near-reversals on four distinct stops."""
+    for a, b, c, d in zip(segment, segment[1:], segment[2:], segment[3:]):
+        stops = (a, b, c, d)
+        if any(s.get("lat") is None or s.get("lon") is None for s in stops):
+            continue
+        ids = tuple(str(s["stop_id"]) for s in stops)
+        if len(set(ids)) != 4:
+            continue
+
+        def distance(x, y):
+            return haversine_meters(x["lat"], x["lon"], y["lat"], y["lon"])
+
+        bc = distance(b, c)
+        if bc < 500:
+            continue
+        ab, cd = distance(a, b), distance(c, d)
+        if min(ab, cd) < 250:
+            continue
+        # Cosine rule: both internal angles below ~25 degrees, with
+        # a substantial detour. A single necessary U-turn is allowed.
+        if (distance(a, c)**2 < ab**2 + bc**2 - 1.81 * ab * bc
+                and distance(b, d)**2 < bc**2 + cd**2 - 1.81 * bc * cd
+                and ab + bc + cd - distance(a, d) > 1000):
+            yield ids
+
+
+def _contradicted_order(route_id, segment, timetable):
+    """Reject only rare double-backs contradicted by same-route trips.
+
+    Same-direction evidence must come from the same stand IDs, including
+    both outside anchors. Never sort stops geographically or swap a return
+    trip into the result. Keep legitimate loops and uncorroborated patterns.
+    """
+    for window in _backtracking_windows(segment):
+        a, b, c, d = window
+        # Compare three consecutive calls in the same corridor plus the
+        # stop placed out of order. The outer anchor may itself be misplaced.
+        alternatives = {(c, a, b, d), (a, c, b, d), (a, c, d, b)}
+        support = Counter()
+        for pattern, schedules in timetable.patterns(route_id).items():
+            seen = set(zip(pattern, pattern[1:], pattern[2:], pattern[3:]))
+            for seq in (alternatives | {window}) & seen:
+                support[seq] += len(schedules)
+        if max(support[seq] for seq in alternatives) >= max(5, 10 * support[window]):
+            return True
+    return False
+
+
+def _prepare_schedules(conn, journeys):
+    timetable = RouteTimetables(conn)
+    kept = []
+    for journey in journeys:
+        for leg in journey:
+            segment = leg["segment_stops"]
+            rid = leg["route_id"]
+            if _contradicted_order(rid, segment, timetable):
+                break
+            # These dicts are per-segment copies. The private field is only
+            # used inside the planner and is never included in the response.
+            segment[0]["_pattern_arrivals"] = timetable.matching_arrivals(rid, segment)
+        else:
+            kept.append(journey)
+    return kept
+
+
+def _hub_bridges(conn, starts, ends):
+    """Find the smallest forward span for each hub pair in one indexed read.
+
+    Only collect calls at the selected hubs. Sorting by sequence within each
+    trip ensures the most recent occurrence of a repeated departure wins.
+    """
+    if not starts or not ends:
+        return {}
+    ids = sorted(starts | ends)
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(f"""
+        SELECT st.trip_id, t.route_id, st.stop_id, CAST(st.stop_sequence AS INTEGER)
+        FROM stop_times AS st JOIN trips AS t ON t.trip_id = st.trip_id
+        WHERE st.stop_id IN ({marks})
+        ORDER BY st.trip_id, CAST(st.stop_sequence AS INTEGER)
+    """, ids)
+    best = {}
+    previous_trip = None
+    seen = {}
+    for tid, rid, stop, seq in rows:
+        if tid != previous_trip:
+            seen.clear()
+            previous_trip = tid
+        sid = str(stop)
+        if seq is None:
+            continue
+        if sid in ends:
+            for start, board_seq in seen.items():
+                if start == sid or board_seq >= seq:
+                    continue
+                pair = start, sid
+                span = seq - board_seq
+                if pair not in best or span < best[pair]["diff"]:
+                    best[pair] = {"diff": span, "trip_id": str(tid), "route_id": str(rid)}
+        if sid in starts:
+            seen[sid] = seq
+    return best
+
+
 def discover_candidate_paths(
     conn: sqlite3.Connection,
     src_bays: list[dict],
@@ -275,7 +383,7 @@ def discover_candidate_paths(
                CAST(st.stop_sequence AS INTEGER) AS seq, CAST(t.route_id AS TEXT) AS route_id
         FROM stop_times st
         JOIN trips t ON st.trip_id = t.trip_id
-        WHERE CAST(st.stop_id AS TEXT) IN ({src_ph})
+        WHERE st.stop_id IN ({src_ph})
         """,
         tuple(src_ids),
     ).fetchall()
@@ -286,7 +394,7 @@ def discover_candidate_paths(
                CAST(st.stop_sequence AS INTEGER) AS seq, CAST(t.route_id AS TEXT) AS route_id
         FROM stop_times st
         JOIN trips t ON st.trip_id = t.trip_id
-        WHERE CAST(st.stop_id AS TEXT) IN ({dst_ph})
+        WHERE st.stop_id IN ({dst_ph})
         """,
         tuple(dst_ids),
     ).fetchall()
@@ -340,7 +448,7 @@ def discover_candidate_paths(
 
     common_tids = set(src_by_trip.keys()) & set(dst_by_trip.keys())
     best_direct_by_pair: dict[
-        tuple[str, str, str], tuple[tuple[int, int, int], str, str, str, str, bool]
+        tuple[str, str, str], tuple[tuple[int, int], str, str, str, str]
     ] = {}
     for tid in common_tids:
         for sh in src_by_trip[tid]:
@@ -348,19 +456,17 @@ def discover_candidate_paths(
                 if sh["stop_id"] == dh["stop_id"]:
                     continue
                 diff = dh["seq"] - sh["seq"]
-                if diff == 0:
+                if diff <= 0:
                     continue
                 rid = sh["route_id"]
-                is_rev = diff < 0
                 src_walk = int(src_map[sh["stop_id"]].get("walk_from_primary_m") or 0)
                 dst_walk = int(dst_map[dh["stop_id"]].get("walk_to_primary_m") or 0)
                 walk_tier = (1 if src_walk >= 35 else 0) + (1 if dst_walk >= 35 else 0)
-                rank = (1 if is_rev else 0, walk_tier, abs(diff))
+                rank = (walk_tier, diff)
                 pair_key = (rid, sh["stop_id"], dh["stop_id"])
-                candidate = (rank, rid, tid, sh["stop_id"], dh["stop_id"], is_rev)
+                candidate = (rank, rid, tid, sh["stop_id"], dh["stop_id"])
                 existing = best_direct_by_pair.get(pair_key)
-                # The first hash-set iteration may be a reverse trip. Prefer
-                # the forward scheduled trip, with a stable tie-break by ID.
+                # Only forward pairs qualify. Break ties by trip ID.
                 if existing is None or candidate < existing:
                     best_direct_by_pair[pair_key] = candidate
 
@@ -380,7 +486,7 @@ def discover_candidate_paths(
                    COALESCE(s.route_count, 5) AS route_count, COALESCE(s.hub_score, 0.3) AS hub_score
             FROM stop_times st
             JOIN stops s ON st.stop_id = s.stop_id
-            WHERE CAST(st.trip_id AS TEXT) IN ({t_ph})
+            WHERE st.trip_id IN ({t_ph})
             ORDER BY st.trip_id, seq ASC
             """,
             tuple(chunk),
@@ -392,20 +498,29 @@ def discover_candidate_paths(
         trip_stops[tid] = _collapse_consecutive_stops(seq_list)
 
     def slice_trip_segment(tid: str, b_sid: str, d_sid: str) -> list[dict]:
+        # A loop service may visit a stand several times. Keep the tightest
+        # forward pair on ONE trip, even if the first visit is before boarding.
         seq_list = trip_stops.get(tid, [])
-        b_idx = next((idx for idx, s in enumerate(seq_list) if s["stop_id"] == b_sid), None)
-        d_idx = next((idx for idx, s in enumerate(seq_list) if s["stop_id"] == d_sid), None)
-        if b_idx is None or d_idx is None or b_idx == d_idx:
+        if b_sid == d_sid:
             return []
-        # Calculate progress against the complete representative trip, not
-        # just the passenger's selected segment. Preserve the travel direction.
-        step = 1 if b_idx < d_idx else -1
+        board = best = None
+        for idx, row in enumerate(seq_list):
+            if row["stop_id"] == b_sid:
+                board = idx
+            elif row["stop_id"] == d_sid and board is not None:
+                span = row["seq"] - seq_list[board]["seq"]
+                if span > 0 and (best is None or span < best[0]):
+                    best = (span, board, idx)
+        if best is None:
+            return []
+        _, b_idx, d_idx = best
         last_idx = len(seq_list) - 1
         seg = []
-        for i in range(b_idx, d_idx + step, step):
+        for i in range(b_idx, d_idx + 1):
             stop = dict(seq_list[i])
-            position = i if step == 1 else last_idx - i
-            stop["stop_progress"] = position / last_idx
+            if seg and stop["seq"] <= seg[-1]["seq"]:
+                return []
+            stop["stop_progress"] = i / last_idx
             seg.append(stop)
 
         if seg[0]["stop_id"] in src_map:
@@ -422,7 +537,7 @@ def discover_candidate_paths(
     # 1. DIRECT ROUTES (0 BUS INTERCHANGES) — keep up to 2 distinct corridors per route_id
     direct_route_ids: set[str] = set()
     corridor_counts: dict[str, int] = {}
-    for _, rid, tid, b_sid, d_sid, _ in sorted(direct_candidates, key=lambda x: x[0]):
+    for _, rid, tid, b_sid, d_sid in sorted(direct_candidates):
         seg = slice_trip_segment(tid, b_sid, d_sid)
         if len(seg) < 2:
             continue
@@ -449,7 +564,7 @@ def discover_candidate_paths(
         ])
 
     if max_interchanges == 0:
-        return candidate_journeys
+        return _prepare_schedules(conn, candidate_journeys)
 
     # 2. ONE-INTERCHANGE ROUTES (2 LEGS)
     leg1_by_mid: dict[str, list[dict]] = {}
@@ -463,8 +578,6 @@ def discover_candidate_paths(
             continue
 
         reachable = seq_list[b_idx + 1 : b_idx + 120]
-        if len(reachable) < 4:
-            reachable = reachable + list(reversed(seq_list[max(0, b_idx - 120) : b_idx]))
 
         rm = route_meta.get(rid, {"route_id": rid, "route_number": rid, "route_name": f"Route {rid}"})
         for m_stop in reachable:
@@ -491,13 +604,11 @@ def discover_candidate_paths(
         if rid in direct_route_ids:
             continue
         seq_list = trip_stops.get(hit["trip_id"], [])
-        d_idx = next((idx for idx, s in enumerate(seq_list) if s["stop_id"] == hit["stop_id"]), None)
+        d_idx = max((i for i, s in enumerate(seq_list) if s["stop_id"] == hit["stop_id"]), default=None)
         if d_idx is None:
             continue
 
         preceding = list(reversed(seq_list[max(0, d_idx - 120) : d_idx]))
-        if len(preceding) < 4:
-            preceding = preceding + seq_list[d_idx + 1 : d_idx + 120]
 
         rm = route_meta.get(rid, {"route_id": rid, "route_number": rid, "route_name": f"Route {rid}"})
         for m_stop in preceding:
@@ -588,6 +699,11 @@ def discover_candidate_paths(
                 hub_l3.extend(cands[:2])
         hub_l3 = hub_l3[:14]
 
+        bridges = _hub_bridges(
+            conn,
+            {leg["drop_stop"]["stop_id"] for leg in hub_l1},
+            {leg["board_stop"]["stop_id"] for leg in hub_l3},
+        )
         two_xfer_added = 0
         for l1 in hub_l1:
             for l3 in hub_l3:
@@ -595,20 +711,7 @@ def discover_candidate_paths(
                 h2_sid = l3["board_stop"]["stop_id"]
                 if h1_sid == h2_sid:
                     continue
-                bridge = conn.execute(
-                    """
-                    SELECT CAST(t.route_id AS TEXT) AS route_id, CAST(st1.trip_id AS TEXT) AS trip_id,
-                           ABS(CAST(st2.stop_sequence AS INTEGER) - CAST(st1.stop_sequence AS INTEGER)) AS diff
-                    FROM stop_times st1
-                    JOIN stop_times st2 ON st1.trip_id = st2.trip_id
-                    JOIN trips t ON st1.trip_id = t.trip_id
-                    WHERE CAST(st1.stop_id AS TEXT) = ? AND CAST(st2.stop_id AS TEXT) = ?
-                      AND CAST(st1.stop_sequence AS INTEGER) != CAST(st2.stop_sequence AS INTEGER)
-                    ORDER BY diff ASC
-                    LIMIT 1
-                    """,
-                    (h1_sid, h2_sid),
-                ).fetchone()
+                bridge = bridges.get((h1_sid, h2_sid))
                 if not bridge:
                     continue
                 b_rid = bridge["route_id"]
@@ -624,7 +727,7 @@ def discover_candidate_paths(
                                COALESCE(s.route_count, 5) AS route_count, COALESCE(s.hub_score, 0.3) AS hub_score
                         FROM stop_times st
                         JOIN stops s ON st.stop_id = s.stop_id
-                        WHERE CAST(st.trip_id AS TEXT) = ?
+                        WHERE st.trip_id = ?
                         ORDER BY seq ASC
                         """,
                         (b_tid,),
@@ -659,4 +762,4 @@ def discover_candidate_paths(
             if two_xfer_added >= 10:
                 break
 
-    return candidate_journeys
+    return _prepare_schedules(conn, candidate_journeys)

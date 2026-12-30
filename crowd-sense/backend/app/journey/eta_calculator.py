@@ -1,4 +1,5 @@
 import time
+from itertools import groupby
 import sqlite3
 from datetime import datetime
 from typing import Optional
@@ -38,13 +39,22 @@ def seconds_to_clock(total_secs: int) -> str:
 
 
 def check_live_gps_for_route(conn: sqlite3.Connection, route_id: str) -> int:
+    """Recent route reports only. They do not identify this specific departure."""
+    now = time.time()
     try:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM live_bus_gps WHERE route_id = ? AND updated_at >= ?",
-            (str(route_id), time.time() - 300),
+            """
+            SELECT COUNT(*) FROM live_bus_gps
+            WHERE route_id = ? AND updated_at > ? AND updated_at <= ?
+              AND TRIM(COALESCE(bus_label, '')) NOT LIKE 'Live GPS%'
+              AND TRIM(COALESCE(bus_label, '')) NOT LIKE 'GTFS-RT #%'
+              AND TRIM(COALESCE(bus_label, '')) != 'Passenger stop report'
+            """,
+            (str(route_id), now - 90, now),
         ).fetchone()
-        return int(row["cnt"]) if row and row["cnt"] else 0
-    except Exception:
+        return int(row[0]) if row else 0
+    except sqlite3.OperationalError:
+        # A new installation may have no optional telemetry table yet.
         return 0
 
 
@@ -61,6 +71,51 @@ def _segment_distance_km(segment_stops: list[dict]) -> float:
                 )
             prev = st
     return total_m / 1000.0
+
+
+class RouteTimetables:
+    """Request-local index of scheduled trips grouped by their ordered stop IDs."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self._routes = {}
+        self._matches = {}
+
+    def patterns(self, route_id):
+        if route_id not in self._routes:
+            # Keep native trip_id comparisons so SQLite can use its trip index.
+            rows = self.conn.execute("""
+                SELECT trip_id, CAST(stop_id AS TEXT), arrival_time
+                FROM stop_times
+                WHERE trip_id IN (SELECT trip_id FROM trips WHERE route_id = ?)
+                ORDER BY trip_id, CAST(stop_sequence AS INTEGER)
+            """, (str(route_id),))
+            patterns = {}
+            for _, group in groupby(rows, key=lambda row: row[0]):
+                ids, times = [], []
+                for _, sid, clock in group:
+                    if ids and ids[-1] == sid:
+                        continue
+                    ids.append(sid)
+                    times.append(clock)
+                patterns.setdefault(tuple(ids), []).append(tuple(times))
+            self._routes[route_id] = patterns
+        return self._routes[route_id]
+
+    def matching_arrivals(self, route_id, segment):
+        # Matching just a route number and a stand mixes short turns, opposite
+        # directions, and variants. Include every intermediate stop in order.
+        target = tuple(str(s["stop_id"]) for s in segment)
+        key = route_id, target
+        if key not in self._matches:
+            matches = []
+            if len(target) >= 2:
+                for pattern, clocks in self.patterns(route_id).items():
+                    for i in range(len(pattern) - len(target) + 1):
+                        if pattern[i] == target[0] and pattern[i:i+len(target)] == target:
+                            matches.extend(times[i] for times in clocks)
+            self._matches[key] = tuple(matches)
+        return self._matches[key]
 
 
 def compute_leg_timing(
@@ -81,24 +136,17 @@ def compute_leg_timing(
     """
     live_count = check_live_gps_for_route(conn, route_id) if is_now else 0
 
-    rows = conn.execute(
-        """
-        SELECT arrival_time
-        FROM stop_times
-        WHERE stop_id = ? AND trip_id IN (SELECT trip_id FROM trips WHERE route_id = ?)
-          AND arrival_time IS NOT NULL
-        LIMIT 250
-        """,
-        (str(board_stop_id), str(route_id)),
-    ).fetchall()
+    arrivals = segment_stops[0].get("_pattern_arrivals") if segment_stops else None
+    if arrivals is None:
+        arrivals = RouteTimetables(conn).matching_arrivals(route_id, segment_stops)
 
     within_2h_diffs: list[int] = []
     beyond_2h_diffs: list[int] = []
     window_minutes: set[int] = set()
     all_day_minutes: set[int] = set()
 
-    for r in rows:
-        arr_sec = parse_clock_to_seconds(r["arrival_time"])
+    for clock in arrivals:
+        arr_sec = parse_clock_to_seconds(clock)
         if arr_sec is not None:
             all_day_minutes.add((arr_sec % 86400) // 60)
             signed_diff = arr_sec - ref_seconds
@@ -131,7 +179,7 @@ def compute_leg_timing(
         base_eta_mins = max(1, round(min(within_2h_diffs) / 60))
         arrival_eta_mins = base_eta_mins + dwell_mins
         within_2_hours = arrival_eta_mins <= 120
-        eta_source = DataFreshness.LIVE if live_count > 0 else DataFreshness.SCHEDULED
+        eta_source = DataFreshness.SCHEDULED
     elif beyond_2h_diffs:
         # Scheduled bus exists in GTFS, but next arrival is > 2 hours in the future
         next_diff = min(beyond_2h_diffs)
@@ -146,7 +194,7 @@ def compute_leg_timing(
             base_eta_mins = max(2, frequency_mins - (minute_of_hour % frequency_mins))
             arrival_eta_mins = base_eta_mins + dwell_mins
             within_2_hours = True
-            eta_source = DataFreshness.LIVE if live_count > 0 else DataFreshness.ESTIMATED
+            eta_source = DataFreshness.ESTIMATED
         else:
             # Late night after 22:30 or early morning before 06:00 -> next service at 06:00
             secs_to_6am = (21600 - day_sec) if day_sec < 21600 else (86400 - day_sec + 21600)
